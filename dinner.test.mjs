@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dinner } from './dinner.mjs';
 
-const env = { CF_ACCOUNT_ID:'account', CF_API_KEY:'cloud', GITHUB_TOKEN:'github',
+const env = { CF_ACCOUNT_ID:'a'.repeat(32), CF_API_KEY:'cloud', GITHUB_TOKEN:'github',
   GITHUB_REPOSITORY:'owner/repo', GITHUB_RUN_ID:'111', GITHUB_RUN_ATTEMPT:'2' };
 const meal = {menu:'김치찌개',reason:'칼칼한 국물',side:'달걀말이',description:'kimchi stew'};
 for (const response of [meal, JSON.stringify(meal)]) {
@@ -38,4 +38,15 @@ test('잘못된 이미지로 이슈를 생성하지 않음', async () => {
 });
 test('호출 한도 초과 시 즉시 중단', async () => {
   await assert.rejects(dinner(env,async()=>new Response('',{status:429})),/429/);
+});
+
+test('Bearer 중복 방지 및 인증 오류에서 민감 정보 제외', async () => {
+  await assert.rejects(dinner({...env, CF_API_KEY:' Bearer test-token '}, async (_, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-token');
+    return Response.json({errors:[{code:10000,message:'test-token'}]}, {status:401});
+  }), error => error.message.includes('HTTP 401 / CF 10000') && !error.message.includes('test-token'));
+});
+
+test('잘못된 계정 ID는 API 요청 전 차단', async () => {
+  await assert.rejects(dinner({...env,CF_ACCOUNT_ID:'wrong'},assert.fail),/CF_ACCOUNT_ID/);
 });

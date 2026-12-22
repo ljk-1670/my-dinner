@@ -18,6 +18,14 @@ export async function dinner(env, request = fetch, now = new Date()) {
   for (const key of ['CF_ACCOUNT_ID','CF_API_KEY','GITHUB_TOKEN','GITHUB_REPOSITORY','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT']) {
     if (!env[key]?.trim()) throw new Error('설정 누락 — ' + key);
   }
+  const account = env.CF_ACCOUNT_ID.trim();
+  if (!/^[a-f0-9]{32}$/i.test(account)) {
+    throw new Error('CF_ACCOUNT_ID에는 Cloudflare 계정 ID 32자리만 입력하세요.');
+  }
+  const token = env.CF_API_KEY.trim().replace(/^Bearer\s+/i, '').trim();
+  if (!token || /[\s"']/.test(token) || /^Bearer$/i.test(token)) {
+    throw new Error('CF_API_KEY 형식 오류 — API 토큰만 따옴표 없이 입력하세요.');
+  }
   const repo = env.GITHUB_REPOSITORY;
   const date = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Seoul'}).format(now);
   const id = env.GITHUB_RUN_ID + '-' + env.GITHUB_RUN_ATTEMPT;
@@ -27,6 +35,14 @@ export async function dinner(env, request = fetch, now = new Date()) {
       headers: { Authorization:'Bearer ' + token.trim(), 'Content-Type':'application/json' },
       body:JSON.stringify(data),
     });
+    if (stage.startsWith('@cf/') && [401,403].includes(result.status)) {
+      // Only expose numeric provider codes, never request headers or raw responses.
+      const payload = await result.json().catch(() => null);
+      const code = payload?.errors?.[0]?.code;
+      const suffix = Number.isSafeInteger(code) ? ' / CF ' + code : '';
+      throw new Error(stage + ' 인증 실패 (HTTP ' + result.status + suffix +
+        ') — CF_API_KEY는 Global API Key가 아닌 API Token이어야 합니다. 토큰 만료, 계정 범위, Workers AI Read/Edit 권한을 확인하세요.');
+    }
     if (!result.ok) throw new Error(stage + ' 실패 (HTTP ' + result.status + ')');
     const json = await result.json();
     if (json.success === false) throw new Error(stage + ' 실패');
@@ -34,8 +50,8 @@ export async function dinner(env, request = fetch, now = new Date()) {
   }
   async function ai(model, data) {
     const url = 'https://api.cloudflare.com/client/v4/accounts/' +
-      encodeURIComponent(env.CF_ACCOUNT_ID.trim()) + '/ai/run/' + model;
-    return (await send(url, env.CF_API_KEY, data, model)).result;
+      account + '/ai/run/' + model;
+    return (await send(url, token, data, model)).result;
   }
   const category = cuisines[randomInt(cuisines.length)];
   const fields = ['menu','reason','side','description'];
